@@ -1,9 +1,15 @@
+import base64
 import json
-from io import StringIO
-from typing import Any, Dict, Optional, Tuple
+from io import BytesIO, StringIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 from ..types import AssistantContext, ModuleResult
 from .base import BaseAssistantModule
+
+if TYPE_CHECKING:
+    import numpy as np
+    import pandas as pd
 
 try:
     import numpy as np
@@ -11,6 +17,23 @@ try:
 except ImportError:  # pragma: no cover - handled gracefully at runtime
     np = None
     pd = None
+
+
+TEXT_TABLE_EXTENSIONS = {"", ".csv", ".tsv", ".txt", ".dat", ".log"}
+JSON_EXTENSIONS = {".json", ".jsonl", ".ndjson"}
+EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls", ".ods"}
+PARQUET_EXTENSIONS = {".parquet"}
+MIME_EXTENSION_HINTS = {
+    "text/csv": ".csv",
+    "text/plain": ".txt",
+    "text/tab-separated-values": ".tsv",
+    "application/json": ".json",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-excel": ".xls",
+    "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+    "application/parquet": ".parquet",
+    "application/x-parquet": ".parquet",
+}
 
 
 class DataAnalysisModule(BaseAssistantModule):
@@ -42,26 +65,152 @@ class DataAnalysisModule(BaseAssistantModule):
         self, dataset: Optional[Dict[str, Any]]
     ) -> Tuple[Optional["pd.DataFrame"], Optional[str]]:
         if dataset is None:
-            return None, "Please attach a CSV dataset so I can run analysis."
+            return None, "Please attach a dataset file so I can run analysis."
 
         try:
-            if isinstance(dataset, str):
-                frame = pd.read_csv(StringIO(dataset))
-            elif isinstance(dataset, dict):
-                if isinstance(dataset.get("csv"), str):
-                    frame = pd.read_csv(StringIO(dataset["csv"]))
-                elif isinstance(dataset.get("rows"), list):
-                    frame = pd.DataFrame(dataset["rows"])
-                else:
-                    return None, "Unsupported dataset format. Send `dataset.csv` or `dataset.rows`."
-            else:
-                return None, "Unsupported dataset format."
+            frame = self._deserialize_dataset(dataset)
+        except ValueError as exc:
+            return None, str(exc)
         except Exception as exc:
             return None, f"Unable to parse dataset: {exc}"
 
-        if frame.empty:
-            return None, "The dataset is empty. Please upload a CSV with data rows."
+        if frame is None or frame.empty:
+            return None, "The dataset is empty. Please upload a file with data rows."
         return frame, None
+
+    def _deserialize_dataset(self, dataset: Any) -> "pd.DataFrame":
+        if isinstance(dataset, str):
+            return self._read_text_payload(dataset, file_name="dataset.csv", mime_type="text/csv")
+
+        if not isinstance(dataset, dict):
+            raise ValueError(self._unsupported_format_message())
+
+        if isinstance(dataset.get("csv"), str):
+            return pd.read_csv(StringIO(dataset["csv"]))
+
+        if isinstance(dataset.get("rows"), list):
+            return pd.DataFrame(dataset["rows"])
+
+        file_name = str(dataset.get("name") or dataset.get("file_name") or "dataset").strip()
+        mime_type = str(dataset.get("mime_type") or "").strip().lower()
+
+        text_payload = dataset.get("text")
+        if isinstance(text_payload, str):
+            return self._read_text_payload(text_payload, file_name=file_name, mime_type=mime_type)
+
+        base64_payload = dataset.get("base64")
+        if isinstance(base64_payload, str):
+            return self._read_binary_payload(base64_payload, file_name=file_name, mime_type=mime_type)
+
+        raise ValueError(self._unsupported_format_message())
+
+    def _read_text_payload(self, text: str, file_name: str, mime_type: str) -> "pd.DataFrame":
+        extension = self._infer_extension(file_name=file_name, mime_type=mime_type)
+
+        if extension == ".tsv":
+            return pd.read_csv(StringIO(text), sep="\t")
+
+        if extension in JSON_EXTENSIONS:
+            if extension in {".jsonl", ".ndjson"}:
+                return pd.read_json(StringIO(text), lines=True)
+            return self._read_json_text(text)
+
+        if extension in TEXT_TABLE_EXTENSIONS:
+            return self._read_delimited_text(text, allow_single_column_fallback=True)
+
+        # Fallback: attempt delimiter detection, then a single-column frame for plain text.
+        return self._read_delimited_text(text, allow_single_column_fallback=True)
+
+    def _read_binary_payload(self, payload: str, file_name: str, mime_type: str) -> "pd.DataFrame":
+        try:
+            decoded = base64.b64decode(payload, validate=True)
+        except Exception as exc:
+            raise ValueError("Could not decode the uploaded binary file.") from exc
+
+        extension = self._infer_extension(file_name=file_name, mime_type=mime_type)
+        stream = BytesIO(decoded)
+
+        if extension in EXCEL_EXTENSIONS:
+            try:
+                return pd.read_excel(stream)
+            except ImportError as exc:
+                raise ValueError(
+                    "Excel analysis requires openpyxl in the backend environment."
+                ) from exc
+
+        if extension in PARQUET_EXTENSIONS:
+            try:
+                return pd.read_parquet(stream)
+            except ImportError as exc:
+                raise ValueError(
+                    "Parquet analysis requires pyarrow or fastparquet in the backend environment."
+                ) from exc
+
+        raise ValueError(self._unsupported_format_message())
+
+    def _infer_extension(self, file_name: str, mime_type: str) -> str:
+        extension = Path(file_name or "").suffix.lower()
+        if extension:
+            return extension
+        if not mime_type:
+            return ""
+        return MIME_EXTENSION_HINTS.get(mime_type.split(";")[0].strip().lower(), "")
+
+    def _read_delimited_text(
+        self, text: str, allow_single_column_fallback: bool = False
+    ) -> "pd.DataFrame":
+        cleaned = text.lstrip("\ufeff").strip()
+        if not cleaned:
+            raise ValueError("The uploaded file is empty.")
+
+        for options in ({"sep": None, "engine": "python"}, {}):
+            try:
+                frame = pd.read_csv(StringIO(cleaned), **options)
+                if not frame.empty:
+                    return frame
+            except Exception:
+                continue
+
+        if allow_single_column_fallback:
+            lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+            if lines:
+                return pd.DataFrame({"value": lines})
+
+        raise ValueError("Could not parse the uploaded text file into tabular data.")
+
+    def _read_json_text(self, text: str) -> "pd.DataFrame":
+        cleaned = text.strip()
+        if not cleaned:
+            raise ValueError("The uploaded JSON file is empty.")
+
+        try:
+            payload = json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid JSON dataset content.") from exc
+
+        if isinstance(payload, list):
+            return pd.DataFrame(payload)
+
+        if isinstance(payload, dict):
+            if isinstance(payload.get("rows"), list):
+                return pd.DataFrame(payload["rows"])
+
+            if payload and all(isinstance(value, list) for value in payload.values()):
+                try:
+                    return pd.DataFrame(payload)
+                except Exception:
+                    pass
+
+            return pd.json_normalize(payload)
+
+        raise ValueError("Unsupported JSON structure for analysis.")
+
+    @staticmethod
+    def _unsupported_format_message() -> str:
+        return (
+            "Unsupported dataset format. Supported formats include CSV, TSV, TXT, "
+            "JSON, JSONL, XLSX, and Parquet."
+        )
 
     def _summarize_dataframe(self, df: "pd.DataFrame") -> Dict[str, Any]:
         numeric_df = df.select_dtypes(include=[np.number])

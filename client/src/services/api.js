@@ -43,7 +43,7 @@ export const loginUser = async ({ email, password }) => {
 };
 
 export const signupUser = async ({ name, email, password, confirmPassword }) => {
-  return requestJson("/signin", {
+  return requestJson("/signup", {
     name,
     email,
     password,

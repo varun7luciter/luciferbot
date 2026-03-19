@@ -83,6 +83,7 @@ def verify_password(raw_password, stored_password):
 def home():
     return jsonify({"name": "Luciter API", "status": "ok"})
 
+@app.route("/signup", methods=["POST"])
 @app.route("/signin", methods=["POST"])
 def signup():
     data = get_json_payload()

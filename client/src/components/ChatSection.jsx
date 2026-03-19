@@ -3,6 +3,20 @@ import ChatMessage from "./ChatMessage.jsx";
 import { sendChatMessage } from "../services/api.js";
 
 const SESSION_KEY = "luciterSessionId";
+const MAX_UPLOAD_SIZE_BYTES = 12 * 1024 * 1024;
+const TEXT_FILE_EXTENSIONS = new Set([
+  ".csv",
+  ".tsv",
+  ".txt",
+  ".json",
+  ".jsonl",
+  ".ndjson",
+  ".xml",
+  ".yaml",
+  ".yml",
+  ".md",
+  ".log"
+]);
 
 const createSessionId = () => {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -25,6 +39,35 @@ const loadOrCreateSessionId = () => {
   }
 };
 
+const getFileExtension = (filename = "") => {
+  const index = filename.lastIndexOf(".");
+  if (index === -1) {
+    return "";
+  }
+  return filename.slice(index).toLowerCase();
+};
+
+const isTextLikeFile = (file) => {
+  const mimeType = String(file?.type || "").toLowerCase();
+  if (mimeType.startsWith("text/")) {
+    return true;
+  }
+  return TEXT_FILE_EXTENSIONS.has(getFileExtension(file?.name || ""));
+};
+
+const arrayBufferToBase64 = (buffer) => {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    const chunk = bytes.subarray(index, index + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+
+  return btoa(binary);
+};
+
 export default function ChatSection({
   isActive,
   onOpenSidebar,
@@ -39,10 +82,12 @@ export default function ChatSection({
   const [sessionId, setSessionId] = useState(loadOrCreateSessionId);
   const [datasetPayload, setDatasetPayload] = useState(null);
   const [datasetName, setDatasetName] = useState("");
+  const [uploadError, setUploadError] = useState("");
   const endRef = useRef(null);
   const recognitionRef = useRef(null);
   const fileInputRef = useRef(null);
   const handleSendRef = useRef(null);
+  const textareaRef = useRef(null);
 
   useEffect(() => {
     if (prefillMessage) {
@@ -53,6 +98,15 @@ export default function ChatSection({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isActive]);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    textarea.style.height = "0px";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;
+  }, [inputValue, isActive]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -127,6 +181,15 @@ export default function ChatSection({
     });
   };
 
+  const clearDataset = () => {
+    setDatasetPayload(null);
+    setDatasetName("");
+    setUploadError("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
   const handleSend = async (overrideMessage) => {
     const typedText = (overrideMessage ?? inputValue).trim();
     const text = typedText || (datasetPayload ? "Analyze the attached dataset." : "");
@@ -138,7 +201,7 @@ export default function ChatSection({
     setInputValue("");
     onAddHistory(text);
 
-    const hasDataset = Boolean(datasetPayload?.csv);
+    const hasDataset = Boolean(datasetPayload);
     setMessages((prev) => [
       ...prev,
       { role: "user", text },
@@ -151,7 +214,12 @@ export default function ChatSection({
         message: text,
         sessionId,
         dataset: datasetPayload,
-        metadata: datasetName ? { dataset_name: datasetName } : {}
+        metadata: datasetName
+          ? {
+              dataset_name: datasetName,
+              dataset_mime_type: datasetPayload?.mime_type || ""
+            }
+          : {}
       });
       if (responsePayload.sessionId && responsePayload.sessionId !== sessionId) {
         setSessionId(responsePayload.sessionId);
@@ -168,11 +236,7 @@ export default function ChatSection({
         intent: responsePayload.intent,
         sourcePrompt: text
       });
-      setDatasetPayload(null);
-      setDatasetName("");
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      clearDataset();
     } catch (error) {
       replaceTypingWith({
         role: "bot",
@@ -191,14 +255,44 @@ export default function ChatSection({
     if (!file) {
       return;
     }
+
+    setUploadError("");
+
+    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+      clearDataset();
+      setUploadError("Selected file is too large. Keep uploads under 12 MB.");
+      return;
+    }
+
     try {
-      const csvContent = await file.text();
-      setDatasetPayload({ name: file.name, csv: csvContent });
+      let payload;
+
+      if (isTextLikeFile(file)) {
+        const text = await file.text();
+        payload = {
+          name: file.name,
+          mime_type: file.type || "text/plain",
+          text
+        };
+      } else {
+        const buffer = await file.arrayBuffer();
+        payload = {
+          name: file.name,
+          mime_type: file.type || "application/octet-stream",
+          base64: arrayBufferToBase64(buffer)
+        };
+      }
+
+      setDatasetPayload(payload);
       setDatasetName(file.name);
     } catch {
-      setDatasetPayload(null);
-      setDatasetName("");
+      clearDataset();
+      setUploadError("Could not read this file. Try a different file format.");
     }
+  };
+
+  const handleOpenFilePicker = () => {
+    fileInputRef.current?.click();
   };
 
   const handleMicClick = () => {
@@ -221,7 +315,11 @@ export default function ChatSection({
     <section className="chat-container active" id="chat-section">
       <div className="chat-header">
         <button type="button" className="icon-button" onClick={onOpenSidebar}>
-          <span className="material-icons icon">menu</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16" />
+            <path d="M4 12h16" />
+            <path d="M4 17h16" />
+          </svg>
         </button>
         <button type="button" className="brand chat-brand" onClick={onExit}>
           <span className="logo-mark">L</span>
@@ -255,23 +353,33 @@ export default function ChatSection({
       </div>
 
       <div className="input-area-container">
-        <div className="input-tools">
-          <label className="upload-button" htmlFor="dataset-upload">
-            Attach CSV
-          </label>
-          <input
-            id="dataset-upload"
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleDatasetFileChange}
-          />
-          {datasetName ? <span className="dataset-chip">{datasetName}</span> : null}
-        </div>
+        <input
+          id="dataset-upload"
+          ref={fileInputRef}
+          type="file"
+          accept="*/*"
+          onChange={handleDatasetFileChange}
+        />
+
         <div className="input-area">
+          <button
+            type="button"
+            className="attach-file-button"
+            aria-label="Attach file"
+            onClick={handleOpenFilePicker}
+            disabled={isSending}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14" />
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+
           <textarea
-            placeholder="Type a message..."
+            ref={textareaRef}
+            placeholder="Ask anything..."
             value={inputValue}
+            aria-label="Message input"
             onChange={(event) => setInputValue(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -281,24 +389,44 @@ export default function ChatSection({
             }}
             rows={1}
           />
+
           <button
             type="button"
             className={`mic-button ${isListening ? "listening" : ""}`}
             onClick={handleMicClick}
             disabled={isSending}
             title="Speak"
+            aria-label="Voice input"
           >
-            <i className="fas fa-microphone" aria-hidden="true"></i>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
+              <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0" />
+              <path d="M12 17v4" />
+              <path d="M9 21h6" />
+            </svg>
           </button>
+
           <button
             type="button"
             className="send-button"
             onClick={() => handleSend()}
             disabled={isSending || (!inputValue.trim() && !datasetPayload)}
+            aria-label="Send message"
           >
             Send
           </button>
         </div>
+
+        {datasetName ? (
+          <div className="dataset-status">
+            <span className="dataset-chip">Attached: {datasetName}</span>
+            <button type="button" className="dataset-clear" onClick={clearDataset}>
+              Remove
+            </button>
+          </div>
+        ) : null}
+
+        {uploadError ? <p className="upload-error">{uploadError}</p> : null}
       </div>
     </section>
   );

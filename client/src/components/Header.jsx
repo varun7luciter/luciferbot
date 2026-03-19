@@ -7,10 +7,14 @@ export default function Header({
   onShowSignup
 }) {
   return (
-    <header className={isChatView ? "hidden" : ""}>
+    <header className={`site-header ${isChatView ? "hidden" : ""}`}>
       <div className="left-side">
         <button type="button" className="icon-button" onClick={onOpenSidebar} aria-label="Open menu">
-          <span className="material-icons icon">menu</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16" />
+            <path d="M4 12h16" />
+            <path d="M4 17h16" />
+          </svg>
         </button>
         <button type="button" className="brand" onClick={onShowMain} aria-label="Go to home">
           <span className="logo-mark">L</span>
@@ -19,9 +23,9 @@ export default function Header({
       </div>
       <nav className="nav-links" aria-label="Primary">
         <button type="button" onClick={onShowAbout}>About</button>
-        <button type="button" onClick={onShowAbout}>Help</button>
+        <button type="button" onClick={onShowAbout}>Support</button>
         <button type="button" onClick={onShowLogin}>Login</button>
-        <button type="button" onClick={onShowSignup}>Signup</button>
+        <button type="button" className="nav-accent" onClick={onShowSignup}>Create Account</button>
       </nav>
     </header>
   );

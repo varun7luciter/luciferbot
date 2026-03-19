@@ -6,4 +6,7 @@ python-dotenv
 requests
 pandas
 numpy
+openpyxl
+pyarrow
+xlrd
 gunicorn

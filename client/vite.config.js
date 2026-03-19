@@ -8,7 +8,8 @@ export default defineConfig({
     proxy: {
       "/chat": "http://localhost:10000",
       "/login": "http://localhost:10000",
-      "/signin": "http://localhost:10000"
+      "/signin": "http://localhost:10000",
+      "/signup": "http://localhost:10000"
     }
   }
 });

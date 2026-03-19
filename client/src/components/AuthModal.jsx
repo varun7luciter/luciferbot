@@ -38,8 +38,11 @@ export default function AuthModal({
   return (
     <div className="form-container active" role="dialog" aria-modal="true">
       <div className="form-content">
-        <button type="button" className="icon-button form-back" onClick={onClose}>
-          <span className="material-icons icon">arrow_back</span>
+        <button type="button" className="icon-button form-back" onClick={onClose} aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15 5l-7 7 7 7" />
+            <path d="M9 12h11" />
+          </svg>
         </button>
 
         {isLogin ? (
@@ -49,6 +52,7 @@ export default function AuthModal({
               type="email"
               className="input-field"
               placeholder="Email"
+              required
               value={loginData.email}
               onChange={(event) =>
                 setLoginData({ ...loginData, email: event.target.value })
@@ -58,6 +62,7 @@ export default function AuthModal({
               type="password"
               className="input-field"
               placeholder="Password"
+              required
               value={loginData.password}
               onChange={(event) =>
                 setLoginData({ ...loginData, password: event.target.value })
@@ -78,6 +83,7 @@ export default function AuthModal({
               type="text"
               className="input-field"
               placeholder="Name"
+              required
               value={signupData.name}
               onChange={(event) =>
                 setSignupData({ ...signupData, name: event.target.value })
@@ -87,6 +93,7 @@ export default function AuthModal({
               type="email"
               className="input-field"
               placeholder="Email"
+              required
               value={signupData.email}
               onChange={(event) =>
                 setSignupData({ ...signupData, email: event.target.value })
@@ -96,6 +103,8 @@ export default function AuthModal({
               type="password"
               className="input-field"
               placeholder="Password"
+              required
+              minLength={8}
               value={signupData.password}
               onChange={(event) =>
                 setSignupData({ ...signupData, password: event.target.value })
@@ -105,6 +114,8 @@ export default function AuthModal({
               type="password"
               className="input-field"
               placeholder="Confirm password"
+              required
+              minLength={8}
               value={signupData.confirmPassword}
               onChange={(event) =>
                 setSignupData({ ...signupData, confirmPassword: event.target.value })
