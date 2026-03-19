@@ -1,0 +1,22 @@
+# Environment
+.env
+client/.env
+server/.env
+.venv/
+server/.venv/
+
+# Dependencies
+client/node_modules/
+
+# Build output
+client/dist/
+client/.vite/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# OS
+.DS_Store

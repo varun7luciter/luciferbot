@@ -1,0 +1,9 @@
+Flask
+flask-cors
+pymongo
+bcrypt
+python-dotenv
+requests
+pandas
+numpy
+gunicorn
